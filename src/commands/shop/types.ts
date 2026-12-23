@@ -76,6 +76,24 @@ export interface ProductTagSummary {
   slug: string;
 }
 
+export type ProductTagUsage = "ALL" | "USED" | "UNUSED";
+
+export interface ProductTag extends ProductTagSummary {
+  productCount: number;
+  publishedProductCount: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface ProductTagRequest {
+  name: string;
+  slug: string;
+}
+
+export interface ProductTagUpdateRequest {
+  name: string;
+}
+
 export interface Product {
   id: number;
   handle?: string;
@@ -119,6 +137,28 @@ export interface ProductRequest {
   tagIds?: number[];
 }
 
+export interface ProductRelatedProductsRequest {
+  productIds: number[];
+  bidirectional?: boolean;
+}
+
+export interface ProductShippingProfileRequest {
+  shippingProfileId: number | null;
+}
+
+export interface ProductBulkStatusRequest {
+  ids: number[];
+  status: ProductStatus;
+}
+
+export interface ProductBulkResult {
+  succeeded: number[];
+  failed: Array<{
+    id: number;
+    reason?: string;
+  }>;
+}
+
 export interface ProductCategory {
   id: number;
   name: string;
@@ -138,6 +178,47 @@ export interface ProductCategoryRequest {
   description?: string;
   image?: string;
   parentId?: number;
+}
+
+export interface ProductCategoryPositionRequest {
+  parentId: number | null;
+  beforeId?: number | null;
+}
+
+export interface ProductShippingProfileBatchResponse {
+  affectedCount: number;
+}
+
+export type ShippingBillingType = "FLAT" | "BY_ITEM" | "BY_WEIGHT";
+
+export interface ShippingZone {
+  id?: number;
+  name?: string;
+  description?: string;
+  provinceCodes?: string[];
+  billingType?: ShippingBillingType;
+  firstUnit?: number;
+  firstPrice?: number;
+  additionalUnit?: number;
+  additionalPrice?: number;
+}
+
+export interface ShippingProfile {
+  id: number;
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  productCount?: number;
+  createdAt?: string;
+  updatedAt?: string;
+  shippingZones: ShippingZone[];
+}
+
+export interface ShippingProfileRequest {
+  name: string;
+  description?: string;
+  isDefault?: boolean;
+  shippingZones: ShippingZone[];
 }
 
 export interface OrderItem {

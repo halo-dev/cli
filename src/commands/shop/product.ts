@@ -88,6 +88,35 @@ interface ProductUnpublishOptions extends ShopCommandOptions {
   force?: boolean;
 }
 
+interface ProductSetTagsOptions extends ShopCommandOptions {
+  tags?: string;
+  clear?: boolean;
+}
+
+interface ProductSetRelatedOptions extends ShopCommandOptions {
+  products?: string;
+  bidirectional?: boolean;
+  clear?: boolean;
+}
+
+interface ProductSetShippingProfileOptions extends ShopCommandOptions {
+  shippingProfile?: string;
+  default?: boolean;
+}
+
+interface ProductBulkStatusOptions extends ShopCommandOptions {
+  status?: string;
+  force?: boolean;
+}
+
+interface ProductBulkDeleteOptions extends ShopCommandOptions {
+  force?: boolean;
+}
+
+const MAX_PRODUCT_TAGS = 50;
+const MAX_RELATED_PRODUCTS = 8;
+const MAX_BULK_PRODUCTS = 100;
+
 function parseStock(value: string | undefined): number | undefined {
   if (value === undefined) {
     return undefined;
@@ -100,6 +129,22 @@ function parseStock(value: string | undefined): number | undefined {
     throw new CliError(`--stock must be a non-negative integer, got "${value}".`);
   }
   return parsed;
+}
+
+function parseProductIdList(
+  value: string | number | undefined,
+  label: string,
+  maxItems: number,
+): number[] {
+  const ids = parseNumberListOption(value);
+  if (!ids || ids.length === 0) {
+    throw new CliError(`${label} must contain at least one product ID.`);
+  }
+  const uniqueIds = [...new Set(ids)];
+  if (uniqueIds.length > maxItems) {
+    throw new CliError(`${label} accepts at most ${maxItems} product IDs.`);
+  }
+  return uniqueIds;
 }
 
 function buildVariantPatch(options: ProductMutationOptions): Record<string, unknown> {
@@ -1020,11 +1065,188 @@ export function buildProductCli(runtime: RuntimeContext): CAC {
       process.stdout.write(`Deleted product ${productId}.\n`);
     });
 
+  productCli
+    .command("set-tags <id>", "Replace a product's tags")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--tags <ids>", "Comma separated product tag IDs")
+    .option("--clear", "Remove all tags from the product")
+    .action(async (id: string, options: ProductSetTagsOptions) => {
+      if (options.clear === true && options.tags !== undefined) {
+        throw new CliError("Use either --tags or --clear, not both.");
+      }
+      if (options.clear !== true && options.tags === undefined) {
+        throw new CliError("Provide --tags or use --clear to remove all tags.");
+      }
+
+      const productId = parsePositiveInteger(id, "Product ID");
+      const tagIds =
+        options.clear === true ? [] : parseProductIdList(options.tags, "--tags", MAX_PRODUCT_TAGS);
+      const { profile, clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const product = await api.updateProductTags(productId, tagIds);
+      reportProduct(product, "Updated", profile.baseUrl, options.json);
+    });
+
+  productCli
+    .command("set-related <id>", "Replace a product's related products")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--products <ids>", "Comma separated related product IDs")
+    .option("--bidirectional", "Mirror additions and removals onto related products")
+    .option("--clear", "Clear related products")
+    .action(async (id: string, options: ProductSetRelatedOptions) => {
+      if (options.clear === true && options.products !== undefined) {
+        throw new CliError("Use either --products or --clear, not both.");
+      }
+      if (options.clear !== true && options.products === undefined) {
+        throw new CliError("Provide --products or use --clear to clear related products.");
+      }
+
+      const productId = parsePositiveInteger(id, "Product ID");
+      const productIds =
+        options.clear === true
+          ? []
+          : parseProductIdList(options.products, "--products", MAX_RELATED_PRODUCTS);
+      if (productIds.includes(productId)) {
+        throw new CliError("A product cannot be related to itself.");
+      }
+
+      const { profile, clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const product = await api.updateRelatedProducts(productId, {
+        productIds,
+        bidirectional: options.bidirectional === true,
+      });
+      reportProduct(product, "Updated", profile.baseUrl, options.json);
+    });
+
+  productCli
+    .command("set-shipping-profile <id>", "Assign a shipping profile to a product")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--shipping-profile <id>", "Shipping profile ID")
+    .option("--default", "Use the default shipping profile")
+    .action(async (id: string, options: ProductSetShippingProfileOptions) => {
+      if (options.shippingProfile !== undefined && options.default === true) {
+        throw new CliError("Use either --shipping-profile or --default, not both.");
+      }
+      if (options.shippingProfile === undefined && options.default !== true) {
+        throw new CliError("Provide --shipping-profile or --default.");
+      }
+
+      const productId = parsePositiveInteger(id, "Product ID");
+      const shippingProfileId =
+        options.default === true
+          ? null
+          : parsePositiveInteger(
+              requireString(options.shippingProfile, "--shipping-profile is required."),
+              "--shipping-profile",
+            );
+      const { profile, clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const product = await api.updateProductShippingProfile(productId, shippingProfileId);
+      reportProduct(product, "Updated", profile.baseUrl, options.json);
+    });
+
+  productCli
+    .command("bulk-status <ids>", "Update the status of multiple products")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--status <status>", "DRAFT, PUBLISHED, or ARCHIVED")
+    .option("--force", "Update without confirmation")
+    .action(async (ids: string, options: ProductBulkStatusOptions) => {
+      const productIds = parseProductIdList(ids, "Product IDs", MAX_BULK_PRODUCTS);
+      const status = parseEnumOption(
+        requireString(options.status, "Status is required. Use --status."),
+        PRODUCT_STATUSES,
+        "--status",
+      )!;
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop product bulk-status",
+            actionLabel: "Update status of",
+            resourceLabel: "selected products",
+            resourceName: `(${productIds.length})`,
+            cancellationVerb: "updating status of",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const result = await api.bulkUpdateProductStatus({ ids: productIds, status });
+
+      if (options.json) {
+        printJson(result);
+        return;
+      }
+
+      process.stdout.write(
+        `Updated status for ${result.succeeded.length} product(s); ${result.failed.length} failed.\n`,
+      );
+      for (const failure of result.failed) {
+        process.stdout.write(
+          `Failed product ${failure.id}: ${failure.reason ?? "unknown error"}\n`,
+        );
+      }
+    });
+
+  productCli
+    .command("bulk-delete <ids>", "Delete multiple products")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--force", "Delete without confirmation")
+    .action(async (ids: string, options: ProductBulkDeleteOptions) => {
+      const productIds = parseProductIdList(ids, "Product IDs", MAX_BULK_PRODUCTS);
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop product bulk-delete",
+            actionLabel: "Delete",
+            resourceLabel: "selected products",
+            resourceName: `(${productIds.length})`,
+            cancellationVerb: "deleting",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const result = await api.bulkDeleteProducts(productIds);
+
+      if (options.json) {
+        printJson(result);
+        return;
+      }
+
+      process.stdout.write(
+        `Deleted ${result.succeeded.length} product(s); ${result.failed.length} failed.\n`,
+      );
+      for (const failure of result.failed) {
+        process.stdout.write(
+          `Failed product ${failure.id}: ${failure.reason ?? "unknown error"}\n`,
+        );
+      }
+    });
+
   productCli.usage("<command> [flags]");
   productCli.example((bin) => `${bin} list --status DRAFT,PUBLISHED`);
   productCli.example((bin) => `${bin} get 1`);
   productCli.example((bin) => `${bin} create --title "Example" --type VIRTUAL --price 9.9`);
   productCli.example((bin) => `${bin} update 1 --file product.json`);
+  productCli.example((bin) => `${bin} set-tags 1 --tags 2,3`);
+  productCli.example((bin) => `${bin} set-related 1 --products 2,3 --bidirectional`);
+  productCli.example((bin) => `${bin} bulk-status 1,2 --status ARCHIVED --force`);
   productCli.example((bin) => `${bin} publish 1`);
   productCli.example((bin) => `${bin} delete 1 --force`);
   productCli.help();

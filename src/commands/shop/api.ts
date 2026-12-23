@@ -16,9 +16,20 @@ import type {
   OrderCreateRequest,
   Page,
   Product,
+  ProductBulkResult,
+  ProductBulkStatusRequest,
   ProductCategory,
+  ProductCategoryPositionRequest,
   ProductCategoryRequest,
+  ProductRelatedProductsRequest,
   ProductRequest,
+  ProductShippingProfileRequest,
+  ProductShippingProfileBatchResponse,
+  ProductTag,
+  ProductTagRequest,
+  ProductTagUpdateRequest,
+  ShippingProfile,
+  ShippingProfileRequest,
   ShopSetting,
 } from "./types.js";
 
@@ -32,6 +43,14 @@ export interface ProductListQuery {
   statuses?: string[];
   types?: string[];
   tagIds?: number[];
+  sort?: string;
+}
+
+export interface ProductTagListQuery {
+  page?: number;
+  size?: number;
+  keyword?: string;
+  usage?: string;
   sort?: string;
 }
 
@@ -182,8 +201,49 @@ export class ShopApi {
     return this.request("PUT", `/products/${id}/status`, { data: { status } });
   }
 
+  updateProductTags(id: number, tagIds: number[]): Promise<Product> {
+    return this.request("PUT", `/products/${id}/tags`, { data: { tagIds } });
+  }
+
+  updateRelatedProducts(id: number, payload: ProductRelatedProductsRequest): Promise<Product> {
+    return this.request("PUT", `/products/${id}/related-products`, { data: payload });
+  }
+
+  updateProductShippingProfile(id: number, shippingProfileId: number | null): Promise<Product> {
+    const payload: ProductShippingProfileRequest = { shippingProfileId };
+    return this.request("PUT", `/products/${id}/shipping-profile`, { data: payload });
+  }
+
+  bulkUpdateProductStatus(payload: ProductBulkStatusRequest): Promise<ProductBulkResult> {
+    return this.request("PUT", "/products/-/bulk-status", { data: payload });
+  }
+
+  bulkDeleteProducts(ids: number[]): Promise<ProductBulkResult> {
+    return this.request("DELETE", "/products/-/bulk", { data: { ids } });
+  }
+
   deleteProduct(id: number): Promise<void> {
     return this.request("DELETE", `/products/${id}`);
+  }
+
+  listProductTags(query: ProductTagListQuery = {}): Promise<Page<ProductTag>> {
+    return this.request("GET", "/product-tags", { params: { ...query } });
+  }
+
+  getProductTag(id: number): Promise<ProductTag> {
+    return this.getResource(`/product-tags/${id}`, `Product tag ${id}`);
+  }
+
+  createProductTag(payload: ProductTagRequest): Promise<ProductTag> {
+    return this.request("POST", "/product-tags", { data: payload });
+  }
+
+  updateProductTag(id: number, payload: ProductTagUpdateRequest): Promise<ProductTag> {
+    return this.request("PUT", `/product-tags/${id}`, { data: payload });
+  }
+
+  deleteProductTag(id: number): Promise<void> {
+    return this.request("DELETE", `/product-tags/${id}`);
   }
 
   listCategories(tree = false): Promise<ProductCategory[]> {
@@ -202,8 +262,43 @@ export class ShopApi {
     return this.request("PUT", `/product-categories/${id}`, { data: payload });
   }
 
+  updateCategoryPosition(
+    id: number,
+    payload: ProductCategoryPositionRequest,
+  ): Promise<ProductCategory[]> {
+    return this.request("PUT", `/product-categories/${id}/position`, { data: payload });
+  }
+
+  updateCategoryShippingProfile(
+    id: number,
+    shippingProfileId: number | null,
+  ): Promise<ProductShippingProfileBatchResponse> {
+    const payload: ProductShippingProfileRequest = { shippingProfileId };
+    return this.request("PUT", `/product-categories/${id}/shipping-profile`, { data: payload });
+  }
+
   deleteCategory(id: number): Promise<void> {
     return this.request("DELETE", `/product-categories/${id}`);
+  }
+
+  listShippingProfiles(): Promise<ShippingProfile[]> {
+    return this.request("GET", "/shipping-profiles");
+  }
+
+  getShippingProfile(id: number): Promise<ShippingProfile> {
+    return this.getResource(`/shipping-profiles/${id}`, `Shipping profile ${id}`);
+  }
+
+  createShippingProfile(payload: ShippingProfileRequest): Promise<ShippingProfile> {
+    return this.request("POST", "/shipping-profiles", { data: payload });
+  }
+
+  updateShippingProfile(id: number, payload: ShippingProfileRequest): Promise<void> {
+    return this.request("PUT", `/shipping-profiles/${id}`, { data: payload });
+  }
+
+  deleteShippingProfile(id: number): Promise<void> {
+    return this.request("DELETE", `/shipping-profiles/${id}`);
   }
 
   listOrders(query: OrderListQuery = {}): Promise<Page<Order>> {
