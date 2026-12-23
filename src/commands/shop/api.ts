@@ -2,19 +2,33 @@ import axios, { type AxiosInstance } from "axios";
 
 import { CliError } from "../../utils/errors.js";
 import type {
+  AdminOrderQuery,
   Address,
+  Carrier,
   Coupon,
   CouponRequest,
   Customer,
+  CustomerStatistics,
   CustomerStatus,
   DailyStatistics,
   Discount,
   DiscountRequest,
+  FulfillmentReportRequest,
+  FulfillmentReportResponse,
   FulfillmentRequest,
   MarkOrderAsPaidRequest,
   Order,
   OrderCreateRequest,
+  OrderExportOptions,
+  OrderExportRequest,
+  OrderFulfillment,
+  OrderLogistics,
+  OrderRefund,
+  OrderStatistics,
+  OrderTimelineEntry,
   Page,
+  PaymentSession,
+  PaymentSessionDiagnostic,
   Product,
   ProductBulkResult,
   ProductBulkStatusRequest,
@@ -23,14 +37,18 @@ import type {
   ProductCategoryRequest,
   ProductRelatedProductsRequest,
   ProductRequest,
+  ProductStatistics,
   ProductShippingProfileRequest,
   ProductShippingProfileBatchResponse,
   ProductTag,
   ProductTagRequest,
   ProductTagUpdateRequest,
+  ShipmentTracking,
   ShippingProfile,
   ShippingProfileRequest,
   ShopSetting,
+  SubscriptionStatistics,
+  TrackingEventCreateRequest,
 } from "./types.js";
 
 const SHOP_API_BASE = "/apis/console.api.ecommerce.halo.run/v1alpha1";
@@ -54,21 +72,9 @@ export interface ProductTagListQuery {
   sort?: string;
 }
 
-export interface OrderListQuery {
+export interface OrderListQuery extends AdminOrderQuery {
   page?: number;
   size?: number;
-  keyword?: string;
-  customerId?: number;
-  username?: string;
-  orderCode?: string;
-  statuses?: string[];
-  paymentStatuses?: string[];
-  fulfillmentStatuses?: string[];
-  refundStatuses?: string[];
-  startDate?: string;
-  endDate?: string;
-  productId?: number;
-  productTypes?: string[];
   sort?: string;
 }
 
@@ -117,12 +123,36 @@ function isMissingShopApi(data: unknown): boolean {
   return /no static resource/i.test(detail) || detail.includes("console.api.ecommerce.halo.run");
 }
 
+function decodeBinaryErrorData(data: unknown): unknown {
+  let bytes: Buffer | undefined;
+
+  if (data instanceof ArrayBuffer) {
+    bytes = Buffer.from(data);
+  } else if (ArrayBuffer.isView(data)) {
+    bytes = Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+  }
+
+  if (!bytes) {
+    return data;
+  }
+
+  try {
+    return JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return data;
+  }
+}
+
 function translateShopApiError(error: unknown): unknown {
-  if (axios.isAxiosError(error) && error.response?.status === 404) {
-    if (isMissingShopApi(error.response.data)) {
-      return new CliError(
-        "Shop API is not available on this Halo instance. The shop commands require Halo Pro or Halo Commercial with the shop feature enabled.",
-      );
+  if (axios.isAxiosError(error) && error.response) {
+    error.response.data = decodeBinaryErrorData(error.response.data);
+
+    if (error.response.status === 404) {
+      if (isMissingShopApi(error.response.data)) {
+        return new CliError(
+          "Shop API is not available on this Halo instance. The shop commands require Halo Pro or Halo Commercial with the shop feature enabled.",
+        );
+      }
     }
   }
 
@@ -158,6 +188,41 @@ export class ShopApi {
       throw new CliError(`${label} was not found.`);
     }
     return value;
+  }
+
+  private async requestBinary(
+    method: "GET" | "POST",
+    path: string,
+    options: RequestOptions = {},
+  ): Promise<Buffer> {
+    try {
+      const response = await this.axios.request<unknown>({
+        method,
+        url: `${SHOP_API_BASE}${path}`,
+        params: options.params,
+        paramsSerializer: { indexes: null },
+        data: options.data,
+        responseType: "arraybuffer",
+      });
+
+      if (response.data instanceof ArrayBuffer) {
+        return Buffer.from(response.data);
+      }
+      if (ArrayBuffer.isView(response.data)) {
+        return Buffer.from(
+          response.data.buffer,
+          response.data.byteOffset,
+          response.data.byteLength,
+        );
+      }
+      if (typeof response.data === "string") {
+        return Buffer.from(response.data);
+      }
+
+      throw new CliError("The order export response did not contain binary data.");
+    } catch (error) {
+      throw translateShopApiError(error);
+    }
   }
 
   listProducts(query: ProductListQuery = {}): Promise<Page<Product>> {
@@ -325,6 +390,76 @@ export class ShopApi {
     return this.request("POST", `/orders/${id}/request-fulfillment`, { data: payload });
   }
 
+  listOrderRefunds(orderId: number): Promise<OrderRefund[]> {
+    return this.request("GET", `/orders/${orderId}/refunds`);
+  }
+
+  completeOrderRefund(
+    orderId: number,
+    refundId: number,
+    adminNotes?: string,
+  ): Promise<OrderRefund> {
+    return this.request("POST", `/orders/${orderId}/refunds/${refundId}/complete`, {
+      data: adminNotes === undefined ? undefined : { adminNotes },
+    });
+  }
+
+  rejectOrderRefund(orderId: number, refundId: number, reason?: string): Promise<OrderRefund> {
+    return this.request("POST", `/orders/${orderId}/refunds/${refundId}/reject`, {
+      data: reason === undefined ? undefined : { reason },
+    });
+  }
+
+  listOrderFulfillments(orderId: number): Promise<OrderFulfillment[]> {
+    return this.request("GET", `/orders/${orderId}/fulfillments`);
+  }
+
+  getOrderLogistics(orderId: number): Promise<OrderLogistics> {
+    return this.request("GET", `/orders/${orderId}/logistics`);
+  }
+
+  listCarriers(): Promise<Carrier[]> {
+    return this.request("GET", "/carriers");
+  }
+
+  listOrderPaymentSessions(orderId: number): Promise<PaymentSession[]> {
+    return this.request("GET", `/orders/${orderId}/payment-sessions`);
+  }
+
+  getOrderPaymentDiagnostic(orderId: number, sessionId: number): Promise<PaymentSessionDiagnostic> {
+    return this.request("GET", `/orders/${orderId}/payment-diagnostics/${sessionId}`);
+  }
+
+  listOrderTimeline(orderId: number): Promise<OrderTimelineEntry[]> {
+    return this.request("GET", `/orders/${orderId}/timeline`);
+  }
+
+  reportOrderFulfillment(
+    orderId: number,
+    payload: FulfillmentReportRequest,
+  ): Promise<FulfillmentReportResponse> {
+    return this.request("POST", `/orders/${orderId}/fulfillment-reports`, { data: payload });
+  }
+
+  requestOrderFulfillment(orderId: number): Promise<void> {
+    return this.request("POST", `/orders/${orderId}/fulfillment-requests`);
+  }
+
+  retryFulfillment(id: number): Promise<OrderFulfillment> {
+    return this.request("POST", `/fulfillments/${id}/retry`);
+  }
+
+  refreshFulfillmentLabel(id: number): Promise<ShipmentTracking> {
+    return this.request("POST", `/fulfillment-labels/${id}/refresh`);
+  }
+
+  addFulfillmentLabelTrackingEvent(
+    id: number,
+    payload: TrackingEventCreateRequest,
+  ): Promise<ShipmentTracking> {
+    return this.request("POST", `/fulfillment-labels/${id}/tracking-events`, { data: payload });
+  }
+
   addOrderNote(id: number, message: string, payload?: string): Promise<unknown> {
     return this.request("POST", `/orders/${id}/timeline/notes`, {
       data: payload === undefined ? { message } : { message, payload },
@@ -407,6 +542,39 @@ export class ShopApi {
     return this.request("GET", "/statistics/orders/daily", {
       params: { startDate, endDate },
     });
+  }
+
+  getOrderStatistics(query: AdminOrderQuery = {}): Promise<OrderStatistics> {
+    return this.request("GET", "/orders/stats", { params: { ...query } });
+  }
+
+  getProductStatistics(
+    query: Omit<ProductListQuery, "page" | "size" | "statuses" | "sort"> = {},
+  ): Promise<ProductStatistics> {
+    return this.request("GET", "/products/stats", { params: { ...query } });
+  }
+
+  getCustomerStatistics(
+    query: Omit<CustomerListQuery, "page" | "size" | "status" | "sort"> = {},
+  ): Promise<CustomerStatistics> {
+    return this.request("GET", "/customers/stats", { params: { ...query } });
+  }
+
+  getSubscriptionStatistics(
+    query: {
+      productId?: number;
+      keyword?: string;
+    } = {},
+  ): Promise<SubscriptionStatistics> {
+    return this.request("GET", "/subscriptions/stats", { params: { ...query } });
+  }
+
+  getOrderExportOptions(): Promise<OrderExportOptions> {
+    return this.request("GET", "/order-export-options");
+  }
+
+  exportOrders(payload: OrderExportRequest): Promise<Buffer> {
+    return this.requestBinary("POST", "/order-exports", { data: payload });
   }
 
   getShopConfig(): Promise<ShopSetting> {

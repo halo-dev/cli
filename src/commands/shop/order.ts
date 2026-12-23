@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+
 import { type CAC } from "cac";
 
 import { confirmDangerousAction } from "../../utils/confirmation.js";
@@ -7,12 +9,24 @@ import { printJson } from "../../utils/output.js";
 import { RuntimeContext } from "../../utils/runtime.js";
 import { ShopApi } from "./api.js";
 import { createShopCli } from "./cli.js";
-import { printOrder, printOrderList } from "./format.js";
 import {
-  parseEnumListOption,
+  printCarrierList,
+  printFulfillmentList,
+  printOrder,
+  printOrderExportOptions,
+  printOrderList,
+  printOrderLogistics,
+  printOrderTimeline,
+  printPaymentSessionDiagnostic,
+  printPaymentSessionList,
+  printRefundList,
+  printShipmentTracking,
+} from "./format.js";
+import {
   parseEnumOption,
   parseInstantOption,
   parseMoneyOption,
+  parseNumberListOption,
   parsePageOption,
   parsePositiveInteger,
   parseSizeOption,
@@ -21,50 +35,35 @@ import {
   toStringArray,
   type JsonInputOptions,
 } from "./input.js";
+import { buildAdminOrderQuery, type OrderQueryOptions } from "./order-query.js";
 import type {
+  FulfillmentReportItem,
+  FulfillmentReportRequest,
   FulfillmentItemRequest,
   FulfillmentRequest,
   Order,
   OrderCreateItem,
   OrderCreateRequest,
+  OrderExportRequest,
+  OrderExportScope,
+  OrderExportSort,
+  TrackingEventCreateRequest,
 } from "./types.js";
 
-const ORDER_STATUSES = ["OPEN", "ARCHIVED", "CANCELLED"] as const;
-const PAYMENT_STATUSES = [
-  "PENDING",
-  "AUTHORIZING",
-  "PAID",
-  "REFUNDED",
-  "FAILED",
-  "EXPIRED",
-  "CANCELLED",
-] as const;
-const FULFILLMENT_STATUSES = ["PENDING", "PROCESSING", "FULFILLED"] as const;
-const REFUND_STATUSES = ["NONE", "REQUESTED", "PARTIAL", "FULL"] as const;
 const FULFILLMENT_PROVIDERS = ["MANUAL"] as const;
-const PRODUCT_TYPES = ["PHYSICAL", "VIRTUAL", "EXTERNAL", "SUBSCRIPTION"] as const;
 const MANUAL_PAYMENT_METHODS = ["MANUAL", "CASH_ON_DELIVERY"] as const;
+const TRACKING_STATUSES = ["PENDING", "PICKED_UP", "IN_TRANSIT", "DELIVERED", "EXCEPTION"] as const;
+const ORDER_EXPORT_SORTS = ["id,desc", "createdAt,asc", "createdAt,desc"] as const;
+const ORDER_EXPORT_MAX_BYTES = 16 * 1024 * 1024;
 
 interface ShopCommandOptions {
   profile?: string;
   json?: boolean;
 }
 
-interface OrderListOptions extends ShopCommandOptions {
+interface OrderListOptions extends ShopCommandOptions, OrderQueryOptions {
   page?: string;
   size?: string;
-  keyword?: string;
-  customer?: string;
-  username?: string;
-  orderCode?: string;
-  status?: string;
-  paymentStatus?: string;
-  fulfillmentStatus?: string;
-  refundStatus?: string;
-  startDate?: string;
-  endDate?: string;
-  product?: string;
-  type?: string;
   sort?: string;
 }
 
@@ -98,6 +97,37 @@ interface OrderFulfillOptions extends ShopCommandOptions, JsonInputOptions {
 interface OrderNoteOptions extends ShopCommandOptions {
   message?: string;
   payload?: string;
+}
+
+interface OrderRefundActionOptions extends OrderActionOptions {
+  notes?: string;
+  reason?: string;
+}
+
+interface OrderReportFulfillmentOptions extends ShopCommandOptions, JsonInputOptions {
+  item?: string | string[];
+  externalReference?: string;
+  deliveryMessage?: string;
+  internalNote?: string;
+  force?: boolean;
+}
+
+interface OrderTrackingEventOptions extends OrderActionOptions {
+  status?: string;
+  description?: string;
+  location?: string;
+  occurredAt?: string;
+}
+
+interface OrderExportCommandOptions extends OrderQueryOptions {
+  profile?: string;
+  json?: boolean;
+  output?: string;
+  scope?: string;
+  ids?: string;
+  fields?: string;
+  timeZone?: string;
+  sort?: string;
 }
 
 function parseOrderItem(value: string): OrderCreateItem {
@@ -301,6 +331,166 @@ async function buildFulfillmentRequest(
   return request;
 }
 
+function parseReportFulfillmentItem(value: string): FulfillmentReportItem {
+  const parts = value.split(":");
+  if (parts.length !== 2) {
+    throw new CliError(`Invalid --item "${value}". Expected <orderItemId>:<quantity>.`);
+  }
+
+  const [orderItemId, quantity] = parts as [string, string];
+  return {
+    orderItemId: parsePositiveInteger(orderItemId, "Order item ID"),
+    quantity: parsePositiveInteger(quantity, "Quantity"),
+  };
+}
+
+function parseLimitedText(
+  value: string | undefined,
+  label: string,
+  maxLength: number,
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value.length > maxLength) {
+    throw new CliError(`${label} must be at most ${maxLength} characters.`);
+  }
+  return value;
+}
+
+async function buildFulfillmentReportRequest(
+  options: OrderReportFulfillmentOptions,
+): Promise<FulfillmentReportRequest> {
+  const payload: Record<string, unknown> = {
+    ...(await readJsonPayload(options)),
+  };
+
+  const itemFlags = toStringArray(options.item);
+  if (itemFlags.length > 0) {
+    payload.items = itemFlags.map(parseReportFulfillmentItem);
+  }
+  if (options.externalReference !== undefined) {
+    payload.externalReference = options.externalReference;
+  }
+  if (options.deliveryMessage !== undefined) {
+    payload.deliveryMessage = options.deliveryMessage;
+  }
+  if (options.internalNote !== undefined) {
+    payload.internalNote = options.internalNote;
+  }
+
+  if (payload.externalReference !== undefined && payload.externalReference !== null) {
+    if (typeof payload.externalReference !== "string") {
+      throw new CliError("externalReference must be a string.");
+    }
+    if (payload.externalReference.length > 128) {
+      throw new CliError("External reference must be at most 128 characters.");
+    }
+  }
+
+  return payload as unknown as FulfillmentReportRequest;
+}
+
+function parseOrderExportScope(value?: string): OrderExportScope {
+  if (value === undefined) {
+    return "FILTERED";
+  }
+
+  const normalized = String(value).trim().toUpperCase().replaceAll("-", "_");
+  if (normalized === "FILTERED" || normalized === "CURRENT_PAGE") {
+    return normalized;
+  }
+
+  throw new CliError(`Invalid --scope "${value}". Supported values: filtered, current-page.`);
+}
+
+function parseOrderExportIds(value?: string): number[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const ids = parseNumberListOption(value) ?? [];
+  if (ids.length === 0) {
+    throw new CliError("--ids requires at least one order ID.");
+  }
+  if (ids.length > 100) {
+    throw new CliError("--ids accepts at most 100 order IDs.");
+  }
+  if (new Set(ids).size !== ids.length) {
+    throw new CliError("--ids must not contain duplicate order IDs.");
+  }
+  return ids;
+}
+
+function parseOrderExportFields(value?: string): string[] | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const fields = String(value)
+    .split(",")
+    .map((field) => field.trim().toUpperCase())
+    .filter(Boolean);
+
+  if (fields.length === 0) {
+    throw new CliError("--fields requires at least one field.");
+  }
+  if (new Set(fields).size !== fields.length) {
+    throw new CliError("--fields must not contain duplicate fields.");
+  }
+  if (!fields.includes("ORDER_CODE")) {
+    throw new CliError("--fields must include ORDER_CODE.");
+  }
+  return fields;
+}
+
+function parseOrderExportSort(value?: string): OrderExportSort {
+  if (value === undefined) {
+    return "id,desc";
+  }
+
+  const normalized = String(value).trim();
+  if (!(ORDER_EXPORT_SORTS as readonly string[]).includes(normalized)) {
+    throw new CliError(
+      `Invalid --sort "${value}". Supported values: ${ORDER_EXPORT_SORTS.join(", ")}.`,
+    );
+  }
+  return normalized as OrderExportSort;
+}
+
+function resolveOrderExportTimeZone(value?: string): string {
+  const timeZone =
+    value === undefined ? Intl.DateTimeFormat().resolvedOptions().timeZone : String(value).trim();
+
+  if (!timeZone) {
+    throw new CliError("--time-zone requires a non-empty IANA time zone.");
+  }
+
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone }).format(new Date(0));
+  } catch {
+    throw new CliError(`Invalid --time-zone "${value}". Use an IANA time zone, e.g. UTC.`);
+  }
+
+  return timeZone;
+}
+
+async function resolveOrderExportFields(api: ShopApi, value?: string): Promise<string[]> {
+  const explicitFields = parseOrderExportFields(value);
+  if (explicitFields !== undefined) {
+    return explicitFields;
+  }
+
+  const options = await api.getOrderExportOptions();
+  const fields = options.fields.filter((field) => field.defaultSelected).map((field) => field.id);
+
+  if (!fields.includes("ORDER_CODE")) {
+    throw new CliError("The export options did not include the required ORDER_CODE field.");
+  }
+  return fields;
+}
+
 export function buildOrderCli(runtime: RuntimeContext): CAC {
   const orderCli = createShopCli("halo shop order");
 
@@ -327,38 +517,9 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
       const { clients } = await runtime.getClientsForOptions(options);
       const api = new ShopApi(clients.axios);
       const page = await api.listOrders({
+        ...buildAdminOrderQuery(options),
         page: parsePageOption(options.page),
         size: parseSizeOption(options.size),
-        keyword: options.keyword ?? options.orderCode,
-        customerId:
-          options.customer === undefined
-            ? undefined
-            : parsePositiveInteger(options.customer, "--customer"),
-        username: options.username,
-        orderCode: options.orderCode,
-        statuses: parseEnumListOption(options.status, ORDER_STATUSES, "--status"),
-        paymentStatuses: parseEnumListOption(
-          options.paymentStatus,
-          PAYMENT_STATUSES,
-          "--payment-status",
-        ),
-        fulfillmentStatuses: parseEnumListOption(
-          options.fulfillmentStatus,
-          FULFILLMENT_STATUSES,
-          "--fulfillment-status",
-        ),
-        refundStatuses: parseEnumListOption(
-          options.refundStatus,
-          REFUND_STATUSES,
-          "--refund-status",
-        ),
-        startDate: parseInstantOption(options.startDate, "--start-date"),
-        endDate: parseInstantOption(options.endDate, "--end-date"),
-        productId:
-          options.product === undefined
-            ? undefined
-            : parsePositiveInteger(options.product, "--product"),
-        productTypes: parseEnumListOption(options.type, PRODUCT_TYPES, "--type"),
         sort: options.sort,
       });
       printOrderList(page, options.json);
@@ -550,12 +711,417 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
       process.stdout.write(`Added note to order ${orderId}.\n`);
     });
 
+  orderCli
+    .command("refunds <id>", "List refunds for an order")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const refunds = await api.listOrderRefunds(parsePositiveInteger(id, "Order ID"));
+      printRefundList(refunds, options.json);
+    });
+
+  orderCli
+    .command("complete-refund <id> <refundId>", "Complete an offline refund")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--notes <text>", "Admin notes, at most 1000 characters")
+    .option("--force", "Complete the refund without confirmation")
+    .action(async (id: string, refundId: string, options: OrderRefundActionOptions) => {
+      const orderId = parsePositiveInteger(id, "Order ID");
+      const parsedRefundId = parsePositiveInteger(refundId, "Refund ID");
+      const adminNotes = parseLimitedText(options.notes, "Admin notes", 1000);
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop order complete-refund",
+            actionLabel: "Complete",
+            resourceLabel: "refund",
+            resourceName: `${parsedRefundId} for order ${orderId}`,
+            cancellationVerb: "completing refund",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const result = await api.completeOrderRefund(orderId, parsedRefundId, adminNotes);
+
+      if (options.json) {
+        printJson(result ?? { orderId, refundId: parsedRefundId, completed: true });
+        return;
+      }
+
+      process.stdout.write(`Completed refund ${parsedRefundId} for order ${orderId}.\n`);
+    });
+
+  orderCli
+    .command("reject-refund <id> <refundId>", "Reject a pre-shipment refund request")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--reason <text>", "Rejection reason, at most 1000 characters")
+    .option("--force", "Reject the refund without confirmation")
+    .action(async (id: string, refundId: string, options: OrderRefundActionOptions) => {
+      const orderId = parsePositiveInteger(id, "Order ID");
+      const parsedRefundId = parsePositiveInteger(refundId, "Refund ID");
+      const reason = parseLimitedText(options.reason, "Rejection reason", 1000);
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop order reject-refund",
+            actionLabel: "Reject",
+            resourceLabel: "refund",
+            resourceName: `${parsedRefundId} for order ${orderId}`,
+            cancellationVerb: "rejecting refund",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const result = await api.rejectOrderRefund(orderId, parsedRefundId, reason);
+
+      if (options.json) {
+        printJson(result ?? { orderId, refundId: parsedRefundId, rejected: true });
+        return;
+      }
+
+      process.stdout.write(`Rejected refund ${parsedRefundId} for order ${orderId}.\n`);
+    });
+
+  orderCli
+    .command("fulfillments <id>", "List fulfillments for an order")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const fulfillments = await api.listOrderFulfillments(parsePositiveInteger(id, "Order ID"));
+      printFulfillmentList(fulfillments, options.json);
+    });
+
+  orderCli
+    .command("report-fulfillment <id>", "Report virtual or subscription order lines as fulfilled")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--file <path>", "Read a FulfillmentReportRequest JSON file, use - for stdin")
+    .option("--stdin", "Read a FulfillmentReportRequest JSON payload from stdin")
+    .option("--item <item>", "Order item as <orderItemId>:<quantity>, repeatable")
+    .option(
+      "--external-reference <reference>",
+      "External reporting reference, at most 128 characters",
+    )
+    .option("--delivery-message <text>", "Order-level delivery message")
+    .option("--internal-note <text>", "Internal timeline note")
+    .option("--force", "Report fulfillment without confirmation")
+    .action(async (id: string, options: OrderReportFulfillmentOptions) => {
+      const orderId = parsePositiveInteger(id, "Order ID");
+      const request = await buildFulfillmentReportRequest(options);
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop order report-fulfillment",
+            actionLabel: "Report fulfillment for",
+            resourceLabel: "order",
+            resourceName: String(orderId),
+            cancellationVerb: "reporting fulfillment for",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const result = await api.reportOrderFulfillment(orderId, request);
+
+      if (options.json) {
+        printJson(result ?? { orderId, reported: true });
+        return;
+      }
+
+      process.stdout.write(`Reported fulfillment for order ${orderId}.\n`);
+    });
+
+  orderCli
+    .command("request-fulfillment <id>", "Resend fulfillment requests to external systems")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--force", "Send the fulfillment request without confirmation")
+    .action(async (id: string, options: OrderActionOptions) => {
+      const orderId = parsePositiveInteger(id, "Order ID");
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop order request-fulfillment",
+            actionLabel: "Request fulfillment for",
+            resourceLabel: "order",
+            resourceName: String(orderId),
+            cancellationVerb: "requesting fulfillment for",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      await api.requestOrderFulfillment(orderId);
+
+      if (options.json) {
+        printJson({ id: orderId, fulfillmentRequested: true });
+        return;
+      }
+
+      process.stdout.write(`Requested fulfillment for order ${orderId}.\n`);
+    });
+
+  orderCli
+    .command("retry-fulfillment <id>", "Retry a failed fulfillment")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const fulfillmentId = parsePositiveInteger(id, "Fulfillment ID");
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const fulfillment = await api.retryFulfillment(fulfillmentId);
+
+      if (options.json) {
+        printJson(fulfillment ?? { id: fulfillmentId, retried: true });
+        return;
+      }
+
+      process.stdout.write(`Retried fulfillment ${fulfillmentId}.\n`);
+    });
+
+  orderCli
+    .command("refresh-tracking <id>", "Refresh tracking for a fulfillment label")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const labelId = parsePositiveInteger(id, "Fulfillment label ID");
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const tracking = await api.refreshFulfillmentLabel(labelId);
+      printShipmentTracking(tracking, options.json);
+    });
+
+  orderCli
+    .command("add-tracking-event <id>", "Add a manual tracking event to a fulfillment label")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--status <status>", "PENDING, PICKED_UP, IN_TRANSIT, DELIVERED, or EXCEPTION")
+    .option("--description <text>", "Tracking description, at most 1000 characters")
+    .option("--location <text>", "Tracking location, at most 255 characters")
+    .option("--occurred-at <instant>", "Event time (ISO-8601)")
+    .option("--force", "Add the tracking event without confirmation")
+    .action(async (id: string, options: OrderTrackingEventOptions) => {
+      const labelId = parsePositiveInteger(id, "Fulfillment label ID");
+      const status = parseEnumOption(options.status, TRACKING_STATUSES, "--status");
+      if (status === undefined) {
+        throw new CliError(
+          "Tracking status is required. Use --status PENDING, PICKED_UP, IN_TRANSIT, DELIVERED, or EXCEPTION.",
+        );
+      }
+      const description = requireString(
+        options.description,
+        "Tracking description is required. Use --description.",
+      );
+      if (description.length > 1000) {
+        throw new CliError("Tracking description must be at most 1000 characters.");
+      }
+      const location = parseLimitedText(options.location, "Tracking location", 255);
+      const occurredAt = parseInstantOption(options.occurredAt, "--occurred-at");
+      const payload: TrackingEventCreateRequest = {
+        status,
+        description,
+        ...(location === undefined ? {} : { location }),
+        ...(occurredAt === undefined ? {} : { occurredAt }),
+      };
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop order add-tracking-event",
+            actionLabel: "Add tracking event to",
+            resourceLabel: "label",
+            resourceName: String(labelId),
+            cancellationVerb: "adding a tracking event to",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const tracking = await api.addFulfillmentLabelTrackingEvent(labelId, payload);
+      printShipmentTracking(tracking, options.json);
+    });
+
+  orderCli
+    .command("logistics <id>", "Show shipment tracking for an order")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const logistics = await api.getOrderLogistics(parsePositiveInteger(id, "Order ID"));
+      printOrderLogistics(logistics, options.json);
+    });
+
+  orderCli
+    .command("carriers", "List supported shipping carriers")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const carriers = await api.listCarriers();
+      printCarrierList(carriers, options.json);
+    });
+
+  orderCli
+    .command("payment-sessions <id>", "List payment sessions for an order")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const sessions = await api.listOrderPaymentSessions(parsePositiveInteger(id, "Order ID"));
+      printPaymentSessionList(sessions, options.json);
+    });
+
+  orderCli
+    .command(
+      "payment-diagnostic <id> <sessionId>",
+      "Show raw payment gateway diagnostics for an order session",
+    )
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, sessionId: string, options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const diagnostic = await api.getOrderPaymentDiagnostic(
+        parsePositiveInteger(id, "Order ID"),
+        parsePositiveInteger(sessionId, "Payment session ID"),
+      );
+      printPaymentSessionDiagnostic(diagnostic, options.json);
+    });
+
+  orderCli
+    .command("timeline <id>", "List timeline entries for an order")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (id: string, options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const timeline = await api.listOrderTimeline(parsePositiveInteger(id, "Order ID"));
+      printOrderTimeline(timeline, options.json);
+    });
+
+  orderCli
+    .command("export-options", "Show order export fields and limits")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .action(async (options: ShopCommandOptions) => {
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const exportOptions = await api.getOrderExportOptions();
+      printOrderExportOptions(exportOptions, options.json);
+    });
+
+  orderCli
+    .command("export", "Export orders to an XLSX file")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Not supported for binary exports")
+    .option("--output <path>", "Output XLSX path")
+    .option("--scope <scope>", "filtered or current-page")
+    .option("--ids <ids>", "Comma separated order IDs for current-page scope, at most 100")
+    .option("--fields <items>", "Comma separated export field IDs, including ORDER_CODE")
+    .option("--time-zone <zone>", "IANA time zone for exported dates")
+    .option("--sort <sort>", "id,desc, createdAt,asc, or createdAt,desc")
+    .option("--keyword <keyword>", "Search keyword (order code)")
+    .option("--customer <id>", "Filter by customer ID")
+    .option("--username <username>", "Filter by buyer username")
+    .option("--order-code <code>", "Filter by order code")
+    .option("--status <items>", "Comma separated statuses: OPEN, ARCHIVED, CANCELLED")
+    .option("--payment-status <items>", "Comma separated payment statuses")
+    .option("--fulfillment-status <items>", "Comma separated fulfillment statuses")
+    .option("--refund-status <items>", "Comma separated refund statuses")
+    .option("--start-date <instant>", "Creation time lower bound (ISO-8601)")
+    .option("--end-date <instant>", "Creation time upper bound (ISO-8601)")
+    .option("--product <id>", "Filter by product ID")
+    .option("--type <items>", "Comma separated product types")
+    .action(async (options: OrderExportCommandOptions) => {
+      if (options.json) {
+        throw new CliError(
+          "`--json` cannot be used with order export. Use --output <path> to write the XLSX file.",
+        );
+      }
+
+      const outputPath = requireString(
+        options.output,
+        "Output path is required. Use --output <path>.",
+      );
+      const scope = parseOrderExportScope(options.scope);
+      const orderIds = parseOrderExportIds(options.ids);
+
+      if (scope === "CURRENT_PAGE") {
+        if (orderIds === undefined) {
+          throw new CliError("--scope current-page requires --ids.");
+        }
+      } else if (orderIds !== undefined) {
+        throw new CliError("--ids is only valid with --scope current-page.");
+      }
+
+      const sort = parseOrderExportSort(options.sort);
+      const timeZone = resolveOrderExportTimeZone(options.timeZone);
+      const query = buildAdminOrderQuery(options);
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const fields = await resolveOrderExportFields(api, options.fields);
+      const request: OrderExportRequest = {
+        scope,
+        fields,
+        ...(Object.keys(query).length === 0 ? {} : { query }),
+        ...(orderIds === undefined ? {} : { orderIds }),
+        sort,
+        timeZone,
+      };
+      const data = await api.exportOrders(request);
+
+      if (data.byteLength > ORDER_EXPORT_MAX_BYTES) {
+        throw new CliError("The exported workbook exceeds the 16 MiB limit.");
+      }
+
+      await writeFile(outputPath, data);
+      process.stdout.write(`Exported orders to ${outputPath}.\n`);
+    });
+
   orderCli.usage("<command> [flags]");
   orderCli.example((bin) => `${bin} list --payment-status PAID`);
   orderCli.example((bin) => `${bin} get 1001`);
   orderCli.example((bin) => `${bin} create --username demo --item 1:1:9.9`);
   orderCli.example((bin) => `${bin} mark-paid 1001 --force`);
   orderCli.example((bin) => `${bin} fulfill 1001 --all`);
+  orderCli.example((bin) => `${bin} report-fulfillment 1001 --item 2:1 --force`);
+  orderCli.example((bin) => `${bin} logistics 1001`);
+  orderCli.example((bin) => `${bin} export --output orders.xlsx --time-zone UTC`);
   orderCli.example((bin) => `${bin} note 1001 --message "Called the buyer"`);
   orderCli.help();
 
