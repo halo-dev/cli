@@ -11,6 +11,7 @@ import type {
   Discount,
   DiscountRequest,
   FulfillmentRequest,
+  MarkOrderAsPaidRequest,
   Order,
   OrderCreateRequest,
   Page,
@@ -30,6 +31,7 @@ export interface ProductListQuery {
   categoryId?: number;
   statuses?: string[];
   types?: string[];
+  tagIds?: number[];
   sort?: string;
 }
 
@@ -46,6 +48,8 @@ export interface OrderListQuery {
   refundStatuses?: string[];
   startDate?: string;
   endDate?: string;
+  productId?: number;
+  productTypes?: string[];
   sort?: string;
 }
 
@@ -69,6 +73,8 @@ export interface CouponListQuery {
 export interface DiscountListQuery {
   page?: number;
   size?: number;
+  keyword?: string;
+  isEnabled?: boolean;
   sort?: string;
 }
 
@@ -216,8 +222,8 @@ export class ShopApi {
     return this.request("POST", `/orders/${id}/cancel`);
   }
 
-  markOrderAsPaid(id: number): Promise<void> {
-    return this.request("POST", `/orders/${id}/mark-as-paid`);
+  markOrderAsPaid(id: number, payload?: MarkOrderAsPaidRequest): Promise<void> {
+    return this.request("POST", `/orders/${id}/mark-as-paid`, { data: payload });
   }
 
   fulfillOrder(id: number, payload: FulfillmentRequest): Promise<unknown> {

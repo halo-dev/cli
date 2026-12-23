@@ -15,6 +15,7 @@ import {
   parseEnumListOption,
   parseEnumOption,
   parseMoneyOption,
+  parseNumberListOption,
   parsePageOption,
   parsePositiveInteger,
   parseSizeOption,
@@ -51,6 +52,7 @@ interface ProductListOptions extends ShopCommandOptions {
   category?: string;
   status?: string;
   type?: string;
+  tag?: string;
   sort?: string;
 }
 
@@ -151,7 +153,6 @@ function variantToRequest(variant: ProductVariant): ProductVariant {
     maxPerUser: variant.maxPerUser,
     skuCode: variant.skuCode,
     barcode: variant.barcode,
-    shippingProfileId: variant.shippingProfileId,
     shippingRequired: variant.shippingRequired,
     weightG: variant.weightG,
     lengthMm: variant.lengthMm,
@@ -746,6 +747,7 @@ export function buildProductCli(runtime: RuntimeContext): CAC {
     .option("--size <number>", "Page size", { default: 20 })
     .option("--keyword <keyword>", "Filter by keyword")
     .option("--category <id>", "Filter by category ID")
+    .option("--tag <ids>", "Comma separated product tag IDs")
     .option("--status <items>", "Comma separated statuses: DRAFT, PUBLISHED, ARCHIVED")
     .option("--type <items>", "Comma separated types: PHYSICAL, VIRTUAL, EXTERNAL, SUBSCRIPTION")
     .option("--sort <sort>", "Sort expression, e.g. id,desc")
@@ -762,6 +764,7 @@ export function buildProductCli(runtime: RuntimeContext): CAC {
             : parsePositiveInteger(options.category, "--category"),
         statuses: parseEnumListOption(options.status, PRODUCT_STATUSES, "--status"),
         types: parseEnumListOption(options.type, PRODUCT_TYPES, "--type"),
+        tagIds: parseNumberListOption(options.tag),
         sort: options.sort,
       });
       printProductList(page, options.json);

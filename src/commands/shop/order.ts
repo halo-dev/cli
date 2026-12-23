@@ -40,8 +40,10 @@ const PAYMENT_STATUSES = [
   "CANCELLED",
 ] as const;
 const FULFILLMENT_STATUSES = ["PENDING", "PROCESSING", "FULFILLED"] as const;
-const REFUND_STATUSES = ["NONE", "PARTIAL", "FULL"] as const;
+const REFUND_STATUSES = ["NONE", "REQUESTED", "PARTIAL", "FULL"] as const;
 const FULFILLMENT_PROVIDERS = ["MANUAL"] as const;
+const PRODUCT_TYPES = ["PHYSICAL", "VIRTUAL", "EXTERNAL", "SUBSCRIPTION"] as const;
+const MANUAL_PAYMENT_METHODS = ["MANUAL", "CASH_ON_DELIVERY"] as const;
 
 interface ShopCommandOptions {
   profile?: string;
@@ -61,6 +63,8 @@ interface OrderListOptions extends ShopCommandOptions {
   refundStatus?: string;
   startDate?: string;
   endDate?: string;
+  product?: string;
+  type?: string;
   sort?: string;
 }
 
@@ -75,11 +79,16 @@ interface OrderActionOptions extends ShopCommandOptions {
   force?: boolean;
 }
 
+interface OrderMarkPaidOptions extends OrderActionOptions {
+  paymentMethod?: string;
+}
+
 interface OrderFulfillOptions extends ShopCommandOptions, JsonInputOptions {
   item?: string | string[];
   all?: boolean;
   provider?: string;
   carrier?: string;
+  carrierCode?: string;
   trackingNumber?: string;
   trackingUrl?: string;
   labelUrl?: string;
@@ -261,6 +270,7 @@ async function buildFulfillmentRequest(
 
   const hasLabel = [
     options.carrier,
+    options.carrierCode,
     options.trackingNumber,
     options.trackingUrl,
     options.labelUrl,
@@ -269,6 +279,7 @@ async function buildFulfillmentRequest(
     payload.labels = [
       {
         carrier: options.carrier,
+        carrierCode: options.carrierCode,
         trackingNumber: options.trackingNumber,
         trackingUrl: options.trackingUrl,
         labelUrl: options.labelUrl,
@@ -309,6 +320,8 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
     .option("--refund-status <items>", "Comma separated refund statuses")
     .option("--start-date <instant>", "Creation time lower bound (ISO-8601)")
     .option("--end-date <instant>", "Creation time upper bound (ISO-8601)")
+    .option("--product <id>", "Filter by product ID")
+    .option("--type <items>", "Comma separated product types")
     .option("--sort <sort>", "Sort expression, e.g. id,desc")
     .action(async (options: OrderListOptions) => {
       const { clients } = await runtime.getClientsForOptions(options);
@@ -341,6 +354,11 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
         ),
         startDate: parseInstantOption(options.startDate, "--start-date"),
         endDate: parseInstantOption(options.endDate, "--end-date"),
+        productId:
+          options.product === undefined
+            ? undefined
+            : parsePositiveInteger(options.product, "--product"),
+        productTypes: parseEnumListOption(options.type, PRODUCT_TYPES, "--type"),
         sort: options.sort,
       });
       printOrderList(page, options.json);
@@ -422,10 +440,16 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
     .command("mark-paid <id>", "Mark an order as paid")
     .option("--profile <name>", "Halo profile name")
     .option("--json", "Output JSON")
+    .option("--payment-method <method>", "MANUAL or CASH_ON_DELIVERY")
     .option("--force", "Mark as paid without confirmation")
-    .action(async (id: string, options: OrderActionOptions) => {
+    .action(async (id: string, options: OrderMarkPaidOptions) => {
       const { clients } = await runtime.getClientsForOptions(options);
       const orderId = parsePositiveInteger(id, "Order ID");
+      const paymentMethod = parseEnumOption(
+        options.paymentMethod,
+        MANUAL_PAYMENT_METHODS,
+        "--payment-method",
+      );
 
       if (
         !(await confirmDangerousAction(
@@ -443,7 +467,10 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
       }
 
       const api = new ShopApi(clients.axios);
-      await api.markOrderAsPaid(orderId);
+      await api.markOrderAsPaid(
+        orderId,
+        paymentMethod === undefined ? undefined : { paymentMethod },
+      );
 
       if (options.json) {
         printJson({ id: orderId, markedAsPaid: true });
@@ -463,6 +490,7 @@ export function buildOrderCli(runtime: RuntimeContext): CAC {
     .option("--all", "Fulfill all unfulfilled item quantities")
     .option("--provider <provider>", "Fulfillment provider (MANUAL)")
     .option("--carrier <carrier>", "Shipping carrier")
+    .option("--carrier-code <code>", "Carrier code for shipment tracking")
     .option("--tracking-number <number>", "Tracking number")
     .option("--tracking-url <url>", "Tracking URL")
     .option("--label-url <url>", "Shipping label URL")

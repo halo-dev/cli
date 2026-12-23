@@ -293,11 +293,7 @@ function hasPermission(rules: RoleRule[], resource: string, verbs: string[]): bo
 
     const groupMatches = groups.includes("*") || groups.includes(ECOMMERCE_API_GROUP);
     const resourceMatches = resources.some(
-      (candidate) =>
-        candidate === "*" ||
-        candidate === resource ||
-        candidate.startsWith(`${resource}/`) ||
-        candidate.startsWith("*/"),
+      (candidate) => candidate === "*" || candidate === resource,
     );
     const verbMatches = ruleVerbs.includes("*") || verbs.some((verb) => ruleVerbs.includes(verb));
 
