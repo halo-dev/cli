@@ -5,8 +5,11 @@ import {
   printCouponList,
   printDailyStatistics,
   printEntitlements,
+  printOrderStatistics,
   printOrderList,
   printProductList,
+  printRefundList,
+  printSubscriptionStatistics,
 } from "../format.js";
 
 afterEach(() => {
@@ -152,6 +155,53 @@ test("printDailyStatistics writes JSON when json mode is enabled", () => {
   printDailyStatistics(statistics, true);
 
   expect(stdoutSpy).toHaveBeenCalledWith(`${JSON.stringify(statistics, null, 2)}\n`);
+});
+
+test("printOrderStatistics renders readable status labels", () => {
+  const stdoutSpy = mockStdout();
+
+  printOrderStatistics({ total: 10, open: 4, archived: 5, cancelled: 1 });
+
+  const output = String(stdoutSpy.mock.calls[0]?.[0]);
+  expect(output).toContain("Total");
+  expect(output).toContain("Open");
+  expect(output).toContain("Archived");
+  expect(output).toContain("Cancelled");
+});
+
+test("printSubscriptionStatistics renders past due and expired labels", () => {
+  const stdoutSpy = mockStdout();
+
+  printSubscriptionStatistics({
+    total: 4,
+    trialing: 1,
+    active: 2,
+    pastDue: 1,
+    cancelled: 0,
+    expired: 0,
+  });
+
+  const output = String(stdoutSpy.mock.calls[0]?.[0]);
+  expect(output).toContain("Past due");
+  expect(output).toContain("Trialing");
+  expect(output).toContain("Expired");
+});
+
+test("printRefundList renders readable refund statuses", () => {
+  const stdoutSpy = mockStdout();
+
+  printRefundList([
+    {
+      id: 1,
+      refundCode: "REF-1",
+      orderCode: "ORD-1",
+      totalAmount: 12.5,
+      status: "REQUESTED",
+    },
+  ]);
+
+  const output = String(stdoutSpy.mock.calls[0]?.[0]);
+  expect(output).toContain("Requested");
 });
 
 test("printEntitlements parses JSON strings", () => {

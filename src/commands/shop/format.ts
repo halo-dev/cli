@@ -4,16 +4,29 @@ import dayjs from "dayjs";
 import { printDetailObject, printJson, printPaginationFooter } from "../../utils/output.js";
 import type {
   Address,
+  Carrier,
   Coupon,
   Customer,
+  CustomerStatistics,
   DailyStatistics,
   Discount,
   Order,
+  OrderExportOptions,
+  OrderFulfillment,
+  OrderLogistics,
+  OrderRefund,
+  OrderStatistics,
+  OrderTimelineEntry,
   Page,
+  PaymentSession,
+  PaymentSessionDiagnostic,
   Product,
   ProductCategory,
+  ProductStatistics,
   ProductTag,
+  ShipmentTracking,
   ShippingProfile,
+  SubscriptionStatistics,
 } from "./types.js";
 
 function normalizeCell(value: string | number | boolean | undefined | null): string {
@@ -94,6 +107,34 @@ function formatCustomerName(customer?: Customer): string {
   }
   const name = [customer.firstName, customer.lastName].filter(Boolean).join(" ");
   return name || customer.email || customer.userId || String(customer.id);
+}
+
+function formatEnumLabel(value?: string): string {
+  if (!value) {
+    return "";
+  }
+
+  const normalized = value.replaceAll("_", " ").toLowerCase();
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
+
+function formatStatusChange(before?: string, after?: string): string {
+  const from = formatEnumLabel(before);
+  const to = formatEnumLabel(after);
+  if (from && to) {
+    return `${from} -> ${to}`;
+  }
+  return from || to;
+}
+
+function formatPaymentMethod(session: PaymentSession): string {
+  if (session.paymentMethod?.name) {
+    return session.paymentMethod.name;
+  }
+  if (session.manualPaymentMethod) {
+    return formatEnumLabel(session.manualPaymentMethod);
+  }
+  return session.paymentMethodId === undefined ? "" : String(session.paymentMethodId);
 }
 
 function printPageFooter(page: Page<unknown>, itemLabel: string): void {
@@ -265,6 +306,207 @@ export function printOrder(order: Order, json = false): void {
   printDetailObject(order as unknown as Record<string, unknown>);
 }
 
+export function printRefundList(refunds: OrderRefund[], json = false): void {
+  if (json) {
+    printJson(refunds);
+    return;
+  }
+
+  printTable(
+    ["ID", "CODE", "ORDER", "AMOUNT", "STATUS", "REQUESTED AT", "COMPLETED AT"],
+    refunds.map((refund) => [
+      String(refund.id),
+      refund.refundCode ?? "",
+      refund.orderCode ?? (refund.orderId === undefined ? "" : String(refund.orderId)),
+      formatMoney(refund.totalAmount),
+      formatEnumLabel(refund.status),
+      formatDate(refund.requestedAt),
+      formatDate(refund.completedAt),
+    ]),
+    [6, 20, 14, 10, 12, 17, 17],
+  );
+}
+
+export function printFulfillmentList(fulfillments: OrderFulfillment[], json = false): void {
+  if (json) {
+    printJson(fulfillments);
+    return;
+  }
+
+  printTable(
+    ["ID", "TYPE", "STATUS", "ITEMS", "LABELS", "RETRY", "FAILURE", "UPDATED AT"],
+    fulfillments.map((fulfillment) => [
+      String(fulfillment.id),
+      formatEnumLabel(fulfillment.type),
+      formatEnumLabel(fulfillment.status),
+      String((fulfillment.items ?? []).reduce((total, item) => total + (item.quantity ?? 0), 0)),
+      String(fulfillment.labels?.length ?? 0),
+      fulfillment.retryCount === undefined ? "" : String(fulfillment.retryCount),
+      fulfillment.failureMessage ?? "",
+      formatDate(fulfillment.updatedAt),
+    ]),
+    [6, 14, 11, 7, 7, 7, 28, 17],
+  );
+}
+
+export function printOrderLogistics(logistics: OrderLogistics, json = false): void {
+  if (json) {
+    printJson(logistics);
+    return;
+  }
+
+  process.stdout.write(`Order: ${logistics.orderCode ?? ""}\n`);
+  process.stdout.write(`Status: ${formatEnumLabel(logistics.status) || "unknown"}\n`);
+  process.stdout.write(`Degraded: ${logistics.degraded ? "yes" : "no"}\n`);
+  process.stdout.write(`Updated at: ${formatDate(logistics.updatedAt)}\n`);
+
+  const shipments = logistics.shipments ?? [];
+  if (shipments.length === 0) {
+    process.stdout.write("No shipments.\n");
+    return;
+  }
+
+  process.stdout.write("\n");
+  printTable(
+    ["LABEL", "CARRIER", "TRACKING", "STATUS", "EVENTS", "LATEST EVENT", "UPDATED AT"],
+    shipments.map((shipment) => [
+      shipment.labelId === undefined ? "" : String(shipment.labelId),
+      [shipment.carrier, shipment.carrierCode ? `(${shipment.carrierCode})` : ""]
+        .filter(Boolean)
+        .join(" "),
+      shipment.trackingNumber ?? "",
+      formatEnumLabel(shipment.status),
+      String(shipment.events?.length ?? 0),
+      shipment.events?.[0]?.description ?? "",
+      formatDate(shipment.eventAt ?? shipment.syncedAt),
+    ]),
+    [7, 20, 18, 12, 7, 30, 17],
+  );
+}
+
+export function printCarrierList(carriers: Carrier[], json = false): void {
+  if (json) {
+    printJson(carriers);
+    return;
+  }
+
+  printTable(
+    ["CODE", "NAME", "TRACKING URL"],
+    carriers.map((carrier) => [carrier.code, carrier.name, carrier.trackingUrlTemplate ?? ""]),
+    [12, 24, 56],
+  );
+}
+
+export function printPaymentSessionList(sessions: PaymentSession[], json = false): void {
+  if (json) {
+    printJson(sessions);
+    return;
+  }
+
+  printTable(
+    ["ID", "CODE", "AMOUNT", "STATUS", "METHOD", "TRADE NO", "PAID AT", "CREATED AT"],
+    sessions.map((session) => [
+      String(session.id),
+      session.sessionCode ?? "",
+      formatMoney(session.amount),
+      formatEnumLabel(session.status),
+      formatPaymentMethod(session),
+      session.gatewayTradeNo ?? "",
+      formatDate(session.paidAt),
+      formatDate(session.createdAt),
+    ]),
+    [6, 24, 10, 12, 20, 24, 17, 17],
+  );
+}
+
+export function printPaymentSessionDiagnostic(
+  diagnostic: PaymentSessionDiagnostic,
+  json = false,
+): void {
+  if (json) {
+    printJson(diagnostic);
+    return;
+  }
+
+  printDetailObject(diagnostic as unknown as Record<string, unknown>);
+}
+
+export function printOrderTimeline(entries: OrderTimelineEntry[], json = false): void {
+  if (json) {
+    printJson(entries);
+    return;
+  }
+
+  printTable(
+    ["ID", "TIME", "ACTION", "CATEGORY", "CHANGE", "MESSAGE", "OPERATOR"],
+    entries.map((entry) => [
+      String(entry.id),
+      formatDate(entry.createdAt),
+      formatEnumLabel(entry.action),
+      formatEnumLabel(entry.category),
+      formatStatusChange(entry.statusBefore, entry.statusAfter),
+      entry.message ?? "",
+      entry.operator ?? "",
+    ]),
+    [6, 17, 20, 12, 22, 40, 14],
+  );
+}
+
+export function printShipmentTracking(tracking: ShipmentTracking, json = false): void {
+  if (json) {
+    printJson(tracking);
+    return;
+  }
+
+  process.stdout.write(`Tracking: ${tracking.trackingNumber ?? ""}\n`);
+  process.stdout.write(
+    `Carrier: ${[tracking.carrier, tracking.carrierCode ? `(${tracking.carrierCode})` : ""]
+      .filter(Boolean)
+      .join(" ")}\n`,
+  );
+  process.stdout.write(`Status: ${formatEnumLabel(tracking.status) || "unknown"}\n`);
+  process.stdout.write(`Label status: ${formatEnumLabel(tracking.labelStatus) || "unknown"}\n`);
+  process.stdout.write(`Degraded: ${tracking.degraded ? "yes" : "no"}\n`);
+  process.stdout.write(`Synced at: ${formatDate(tracking.syncedAt)}\n`);
+
+  const events = tracking.events ?? [];
+  if (events.length === 0) {
+    process.stdout.write("No tracking events.\n");
+    return;
+  }
+
+  process.stdout.write("\n");
+  printTable(
+    ["OCCURRED AT", "STATUS", "LOCATION", "DESCRIPTION"],
+    events.map((event) => [
+      formatDate(event.occurredAt),
+      formatEnumLabel(event.status),
+      event.location ?? "",
+      event.description,
+    ]),
+    [17, 12, 20, 56],
+  );
+}
+
+export function printOrderExportOptions(options: OrderExportOptions, json = false): void {
+  if (json) {
+    printJson(options);
+    return;
+  }
+
+  process.stdout.write(`Maximum orders: ${options.maxOrders}\n`);
+  printTable(
+    ["FIELD", "GROUP", "DEFAULT", "REQUIRED"],
+    options.fields.map((field) => [
+      field.id,
+      field.group,
+      field.defaultSelected ? "yes" : "no",
+      field.required ? "yes" : "no",
+    ]),
+    [28, 12, 8, 9],
+  );
+}
+
 export function printCustomerList(page: Page<Customer>, json = false): void {
   if (json) {
     printJson(page);
@@ -430,6 +672,74 @@ export function printDailyStatistics(statistics: DailyStatistics[], json = false
     ]),
     [12, 10, 12, 14, 14],
   );
+}
+
+function printCountSummary(rows: Array<[string, number]>): void {
+  printTable(
+    ["METRIC", "COUNT"],
+    rows.map(([label, value]) => [label, String(value)]),
+    [18, 10],
+  );
+}
+
+export function printOrderStatistics(statistics: OrderStatistics, json = false): void {
+  if (json) {
+    printJson(statistics);
+    return;
+  }
+
+  printCountSummary([
+    ["Total", statistics.total],
+    ["Open", statistics.open],
+    ["Archived", statistics.archived],
+    ["Cancelled", statistics.cancelled],
+  ]);
+}
+
+export function printProductStatistics(statistics: ProductStatistics, json = false): void {
+  if (json) {
+    printJson(statistics);
+    return;
+  }
+
+  printCountSummary([
+    ["Total", statistics.total],
+    ["Published", statistics.published],
+    ["Draft", statistics.draft],
+    ["Archived", statistics.archived],
+  ]);
+}
+
+export function printCustomerStatistics(statistics: CustomerStatistics, json = false): void {
+  if (json) {
+    printJson(statistics);
+    return;
+  }
+
+  printCountSummary([
+    ["Total", statistics.total],
+    ["Active", statistics.active],
+    ["Blocked", statistics.blocked],
+  ]);
+}
+
+export function printSubscriptionStatistics(
+  statistics: SubscriptionStatistics,
+  json = false,
+): void {
+  if (json) {
+    printJson(statistics);
+    return;
+  }
+
+  printCountSummary([
+    ["Total", statistics.total],
+    ["Trialing", statistics.trialing],
+    ["Active", statistics.active],
+    ["Past due", statistics.pastDue],
+    ["Cancelled", statistics.cancelled],
+    ["Expired", statistics.expired],
+  ]);
 }
 
 export function printConfig(value: unknown, json = false): void {

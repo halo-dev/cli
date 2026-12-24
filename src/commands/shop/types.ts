@@ -349,6 +349,280 @@ export interface FulfillmentRequest {
   labels?: FulfillmentLabelRequest[];
 }
 
+export type RefundRecordStatus =
+  | "REQUESTED"
+  | "APPROVED"
+  | "REJECTED"
+  | "PROCESSING"
+  | "COMPLETED"
+  | "FAILED";
+
+export interface OrderRefund {
+  id: number;
+  refundCode?: string;
+  orderId?: number;
+  orderCode?: string;
+  customerId?: number;
+  totalAmount?: number;
+  status: RefundRecordStatus;
+  reason?: string;
+  adminNotes?: string;
+  requestedAt?: string;
+  completedAt?: string;
+}
+
+export type FulfillmentRecordStatus =
+  | "PENDING"
+  | "READY"
+  | "PROCESSING"
+  | "SHIPPED"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+export type FulfillmentType = "SHIPPING" | "PICKUP" | "LOCAL_DELIVERY" | "VIRTUAL";
+
+export type FulfillmentLabelStatus = "PENDING" | "SHIPPED" | "DELIVERED" | "CANCELED";
+
+export type ShipmentTrackingStatus =
+  | "PENDING"
+  | "PICKED_UP"
+  | "IN_TRANSIT"
+  | "DELIVERED"
+  | "EXCEPTION";
+
+export interface FulfillmentItem {
+  quantity: number;
+  instructions?: string;
+  digitalResources?: unknown[];
+  cdks?: unknown[];
+}
+
+export interface OrderFulfillmentLabel {
+  id: number;
+  carrier?: string;
+  carrierCode?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  labelUrl?: string;
+  status?: FulfillmentLabelStatus;
+  trackingStatus?: ShipmentTrackingStatus;
+  trackingEventAt?: string;
+  trackingProvider?: string;
+  trackingSyncedAt?: string;
+  shippedAt?: string;
+  deliveredAt?: string;
+  canceledAt?: string;
+}
+
+export interface OrderFulfillment {
+  id: number;
+  orderId?: number;
+  type?: FulfillmentType;
+  status: FulfillmentRecordStatus;
+  failureMessage?: string;
+  retryCount?: number;
+  nextRetryAt?: string;
+  items?: FulfillmentItem[];
+  labels?: OrderFulfillmentLabel[];
+  processedAt?: string;
+  completedAt?: string;
+  updatedAt?: string;
+}
+
+export interface TrackingEvent {
+  status: ShipmentTrackingStatus;
+  description: string;
+  location?: string;
+  occurredAt?: string;
+}
+
+export interface ShipmentTracking {
+  fulfillmentId?: number;
+  labelId?: number;
+  carrier?: string;
+  carrierCode?: string;
+  trackingNumber?: string;
+  trackingUrl?: string;
+  status?: ShipmentTrackingStatus;
+  labelStatus?: FulfillmentLabelStatus;
+  eventAt?: string;
+  deliveredAt?: string;
+  syncedAt?: string;
+  degraded: boolean;
+  events?: TrackingEvent[];
+}
+
+export interface OrderLogistics {
+  orderCode?: string;
+  status?: ShipmentTrackingStatus;
+  updatedAt?: string;
+  degraded: boolean;
+  shipments?: ShipmentTracking[];
+}
+
+export interface Carrier {
+  code: string;
+  name: string;
+  trackingUrlTemplate?: string;
+}
+
+export interface PaymentMethodSummary {
+  id?: number;
+  provider?: string;
+  icon?: string;
+  providerDisplayName?: string;
+  providerIconUrl?: string;
+  scene?: string;
+  name?: string;
+  enabled?: boolean;
+}
+
+export type PaymentSessionStatus =
+  | "PENDING"
+  | "AUTHORIZED"
+  | "SUCCESS"
+  | "FAILED"
+  | "EXPIRED"
+  | "CANCELLED";
+
+export interface PaymentSession {
+  id: number;
+  sessionCode?: string;
+  orderId?: number;
+  paymentMethodId?: number;
+  amount?: number;
+  status?: PaymentSessionStatus;
+  gatewayTradeNo?: string;
+  expireAt?: string;
+  paidAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  paymentMethod?: PaymentMethodSummary;
+  manualPaymentMethod?: ManualMarkPaymentMethod;
+  operator?: string;
+}
+
+export interface PaymentSessionDiagnostic {
+  id: number;
+  sessionCode?: string;
+  gatewayPayload?: string;
+  gatewayNotifyPayload?: string;
+}
+
+export interface OrderTimelineEntry {
+  id: number;
+  orderId?: number;
+  action?: string;
+  category?: string;
+  statusBefore?: string;
+  statusAfter?: string;
+  message?: string;
+  payload?: string;
+  operator?: string;
+  createdAt?: string;
+}
+
+export interface FulfillmentReportItem {
+  orderItemId: number;
+  quantity: number;
+  deliveryMessage?: string;
+}
+
+export interface FulfillmentReportRequest {
+  items?: FulfillmentReportItem[];
+  externalReference?: string;
+  deliveryMessage?: string;
+  internalNote?: string;
+}
+
+export interface FulfillmentReportResponse {
+  orderId: number;
+  orderCode?: string;
+  fulfillmentStatus?: FulfillmentStatus;
+  items?: Array<{
+    orderItemId: number;
+    quantity: number;
+    appliedQuantity: number;
+    fulfilledQuantity: number;
+  }>;
+}
+
+export interface TrackingEventCreateRequest {
+  status: ShipmentTrackingStatus;
+  description: string;
+  location?: string;
+  occurredAt?: string;
+}
+
+export interface AdminOrderQuery {
+  keyword?: string;
+  customerId?: number;
+  username?: string;
+  orderCode?: string;
+  statuses?: string[];
+  paymentStatuses?: string[];
+  fulfillmentStatuses?: string[];
+  refundStatuses?: string[];
+  startDate?: string;
+  endDate?: string;
+  productId?: number;
+  productTypes?: string[];
+}
+
+export interface OrderStatistics {
+  total: number;
+  open: number;
+  archived: number;
+  cancelled: number;
+}
+
+export interface ProductStatistics {
+  total: number;
+  published: number;
+  draft: number;
+  archived: number;
+}
+
+export interface CustomerStatistics {
+  total: number;
+  active: number;
+  blocked: number;
+}
+
+export interface SubscriptionStatistics {
+  total: number;
+  trialing: number;
+  active: number;
+  pastDue: number;
+  cancelled: number;
+  expired: number;
+}
+
+export interface OrderExportFieldOption {
+  id: string;
+  group: string;
+  defaultSelected: boolean;
+  required: boolean;
+}
+
+export interface OrderExportOptions {
+  maxOrders: number;
+  fields: OrderExportFieldOption[];
+}
+
+export type OrderExportScope = "FILTERED" | "CURRENT_PAGE";
+export type OrderExportSort = "id,desc" | "createdAt,asc" | "createdAt,desc";
+
+export interface OrderExportRequest {
+  scope: OrderExportScope;
+  fields: string[];
+  query?: AdminOrderQuery;
+  orderIds?: number[];
+  sort?: OrderExportSort;
+  timeZone: string;
+}
+
 export interface Address {
   id: number;
   customerId?: number;
