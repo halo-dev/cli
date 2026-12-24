@@ -31,7 +31,6 @@ const SHOP_FEATURES = [
   "paymentMethods",
   "shippingProfiles",
   "salesChannels",
-  "fulfillmentMethods",
   "specTemplates",
 ] as const;
 
@@ -42,7 +41,6 @@ const CONFIGURATION_KEYS = [
   "paymentMethods",
   "shippingProfiles",
   "salesChannels",
-  "fulfillmentMethods",
   "specTemplates",
 ] as const;
 
@@ -190,13 +188,6 @@ const SHOP_PROBES: ShopProbe[] = [
     path: "/sales-channels",
     permission: "sales-channels",
     configuration: "salesChannels",
-  },
-  {
-    key: "fulfillmentMethods",
-    label: "fulfillment methods",
-    path: "/fulfillment-methods",
-    permission: "fulfillment-methods",
-    configuration: "fulfillmentMethods",
   },
   {
     key: "specTemplates",
@@ -453,7 +444,6 @@ export async function resolveShopDoctor(
     ["paymentMethods", "NO_PAYMENT_METHODS", "No payment methods are configured."],
     ["shippingProfiles", "NO_SHIPPING_PROFILES", "No shipping profiles are configured."],
     ["salesChannels", "NO_SALES_CHANNELS", "No sales channels are configured."],
-    ["fulfillmentMethods", "NO_FULFILLMENT_METHODS", "No fulfillment methods are configured."],
   ];
   for (const [key, code, message] of configurationWarnings) {
     if (configuration[key] === 0) {

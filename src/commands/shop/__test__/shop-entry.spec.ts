@@ -224,7 +224,6 @@ const SHOP_DOCTOR_PROBES: Record<string, unknown> = {
   "/apis/console.api.ecommerce.halo.run/v1alpha1/payment-methods": [{}],
   "/apis/console.api.ecommerce.halo.run/v1alpha1/shipping-profiles": [{}],
   "/apis/console.api.ecommerce.halo.run/v1alpha1/sales-channels": [{}],
-  "/apis/console.api.ecommerce.halo.run/v1alpha1/fulfillment-methods": [{}],
   "/apis/console.api.ecommerce.halo.run/v1alpha1/product-spec-templates?page=1&size=1": {
     content: [],
     totalElements: 0,
@@ -303,12 +302,11 @@ test("shop doctor reports capabilities, permissions, and configuration", async (
       paymentMethods: 1,
       shippingProfiles: 1,
       salesChannels: 1,
-      fulfillmentMethods: 1,
       specTemplates: 0,
     },
     warnings: [],
   });
-  expect(Object.values(result.features)).toEqual(Array(18).fill(true));
+  expect(Object.values(result.features)).toEqual(Array(17).fill(true));
   expect(runtime.getClientsForOptions).toHaveBeenCalledTimes(1);
 });
 
@@ -329,8 +327,7 @@ test("shop doctor reports read-only permissions and missing configuration", asyn
       url === "/apis/console.api.ecommerce.halo.run/v1alpha1/payment-providers" ||
       url === "/apis/console.api.ecommerce.halo.run/v1alpha1/payment-methods" ||
       url === "/apis/console.api.ecommerce.halo.run/v1alpha1/shipping-profiles" ||
-      url === "/apis/console.api.ecommerce.halo.run/v1alpha1/sales-channels" ||
-      url === "/apis/console.api.ecommerce.halo.run/v1alpha1/fulfillment-methods"
+      url === "/apis/console.api.ecommerce.halo.run/v1alpha1/sales-channels"
     ) {
       return Promise.resolve({ data: [] });
     }
@@ -344,7 +341,7 @@ test("shop doctor reports read-only permissions and missing configuration", asyn
   );
 
   const result = JSON.parse(readStdout(stdoutSpy));
-  expect(Object.values(result.permissions.write)).toEqual(Array(18).fill(false));
+  expect(Object.values(result.permissions.write)).toEqual(Array(17).fill(false));
   expect(result.warnings.map((warning: { code: string }) => warning.code)).toEqual(
     expect.arrayContaining([
       "READ_ONLY_ACCESS",
@@ -352,7 +349,6 @@ test("shop doctor reports read-only permissions and missing configuration", asyn
       "NO_PAYMENT_METHODS",
       "NO_SHIPPING_PROFILES",
       "NO_SALES_CHANNELS",
-      "NO_FULFILLMENT_METHODS",
     ]),
   );
 });
@@ -403,7 +399,7 @@ test("shop doctor reports unknown write access when permissions are unavailable"
   );
 
   const result = JSON.parse(readStdout(stdoutSpy));
-  expect(Object.values(result.permissions.write)).toEqual(Array(18).fill(null));
+  expect(Object.values(result.permissions.write)).toEqual(Array(17).fill(null));
   expect(result.warnings.map((warning: { code: string }) => warning.code)).toContain(
     "PERMISSIONS_UNAVAILABLE",
   );
@@ -493,7 +489,7 @@ test("shop doctor reports shop API unavailability", async () => {
       },
     ],
   });
-  expect(Object.values(result.features)).toEqual(Array(18).fill(false));
+  expect(Object.values(result.features)).toEqual(Array(17).fill(false));
 });
 
 test("shop product create posts the request and prints JSON", async () => {
