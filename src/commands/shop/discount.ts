@@ -41,6 +41,8 @@ interface ShopCommandOptions {
 interface DiscountListOptions extends ShopCommandOptions {
   page?: string;
   size?: string;
+  keyword?: string;
+  enabled?: string;
   sort?: string;
 }
 
@@ -231,6 +233,8 @@ export function buildDiscountCli(runtime: RuntimeContext): CAC {
     .option("--json", "Output JSON")
     .option("--page <number>", "Page number", { default: 1 })
     .option("--size <number>", "Page size", { default: 20 })
+    .option("--keyword <keyword>", "Filter by keyword")
+    .option("--enabled <boolean>", "Filter by enabled state")
     .option("--sort <sort>", "Sort expression, e.g. id,desc")
     .action(async (options: DiscountListOptions) => {
       const { clients } = await runtime.getClientsForOptions(options);
@@ -238,6 +242,8 @@ export function buildDiscountCli(runtime: RuntimeContext): CAC {
       const page = await api.listDiscounts({
         page: parsePageOption(options.page),
         size: parseSizeOption(options.size),
+        keyword: options.keyword,
+        isEnabled: parseBooleanOption(options.enabled),
         sort: options.sort,
       });
       printDiscountList(page, options.json);

@@ -22,7 +22,7 @@ export type PaymentStatus =
   | "EXPIRED"
   | "CANCELLED";
 export type FulfillmentStatus = "PENDING" | "PROCESSING" | "FULFILLED";
-export type RefundStatus = "NONE" | "PARTIAL" | "FULL";
+export type RefundStatus = "NONE" | "REQUESTED" | "PARTIAL" | "FULL";
 export type CustomerStatus = "ACTIVE" | "BLOCKED";
 export type CustomerType = "USER" | "GUEST";
 export type CalculationType = "AMOUNT" | "PERCENTAGE";
@@ -59,7 +59,6 @@ export interface ProductVariant {
   maxPerUser?: number;
   skuCode?: string;
   barcode?: string;
-  shippingProfileId?: number;
   shippingRequired?: boolean;
   weightG?: number;
   lengthMm?: number;
@@ -69,6 +68,12 @@ export interface ProductVariant {
   status?: ProductStatus;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface ProductTagSummary {
+  id: number;
+  name: string;
+  slug: string;
 }
 
 export interface Product {
@@ -81,6 +86,8 @@ export interface Product {
   productType: ProductType;
   specDefinition?: SpecDefinition[];
   categoryId?: number;
+  shippingProfileId?: number;
+  relatedProductIds?: number[];
   status: ProductStatus;
   externalLinkUrl?: string;
   externalLinkButtonText?: string;
@@ -88,6 +95,7 @@ export interface Product {
   updatedAt?: string;
   content?: string;
   images?: string[];
+  tags?: ProductTagSummary[];
   productVariants?: ProductVariant[];
   minPrice?: number;
   maxPrice?: number;
@@ -108,6 +116,7 @@ export interface ProductRequest {
   images?: string[];
   specDefinition?: SpecDefinition[];
   productVariants?: ProductVariant[];
+  tagIds?: number[];
 }
 
 export interface ProductCategory {
@@ -117,6 +126,7 @@ export interface ProductCategory {
   description?: string;
   image?: string;
   parentId?: number;
+  sortOrder?: number;
   children?: ProductCategory[];
   createdAt?: string;
   updatedAt?: string;
@@ -156,6 +166,14 @@ export interface OrderShippingAddress {
   postalCode?: string;
 }
 
+export interface ShippingFeeDetail {
+  shippingProfileId?: number;
+  shippingProfileName?: string;
+  shippingZoneId?: number;
+  shippingZoneName?: string;
+  shippingFee?: number;
+}
+
 export interface Customer {
   id: number;
   userId?: string;
@@ -184,6 +202,7 @@ export interface Order {
   subtotalAmount?: number;
   discountAmount?: number;
   shippingAmount?: number;
+  shippingDetails?: ShippingFeeDetail[];
   payableAmount?: number;
   paidAmount?: number;
   status: OrderStatus;
@@ -199,9 +218,12 @@ export interface Order {
   discountName?: string;
   couponDiscountAmount?: number;
   paidAt?: string;
+  refundDeadlineAt?: string;
+  canRequestRefund?: boolean;
   fulfilledAt?: string;
   autoConfirmAt?: string;
   confirmAt?: string;
+  deliveredAt?: string;
   expireAt?: string;
   createdAt?: string;
   updatedAt?: string;
@@ -228,9 +250,16 @@ export interface FulfillmentItemRequest {
 
 export interface FulfillmentLabelRequest {
   carrier?: string;
+  carrierCode?: string;
   trackingNumber?: string;
   trackingUrl?: string;
   labelUrl?: string;
+}
+
+export type ManualMarkPaymentMethod = "MANUAL" | "CASH_ON_DELIVERY";
+
+export interface MarkOrderAsPaidRequest {
+  paymentMethod: ManualMarkPaymentMethod;
 }
 
 export interface FulfillmentRequest {
@@ -383,6 +412,7 @@ export interface ShopSetting {
   inquiryRedirectUrl?: string;
   guestCheckoutEnabled?: boolean;
   subscriptionMenuEnabled?: boolean;
+  relatedProductsFallbackEnabled?: boolean;
 }
 
 export interface LicenseActivation {

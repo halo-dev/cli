@@ -31,7 +31,6 @@ const SHOP_FEATURES = [
   "paymentMethods",
   "shippingProfiles",
   "salesChannels",
-  "fulfillmentMethods",
   "specTemplates",
 ] as const;
 
@@ -42,7 +41,6 @@ const CONFIGURATION_KEYS = [
   "paymentMethods",
   "shippingProfiles",
   "salesChannels",
-  "fulfillmentMethods",
   "specTemplates",
 ] as const;
 
@@ -192,13 +190,6 @@ const SHOP_PROBES: ShopProbe[] = [
     configuration: "salesChannels",
   },
   {
-    key: "fulfillmentMethods",
-    label: "fulfillment methods",
-    path: "/fulfillment-methods",
-    permission: "fulfillment-methods",
-    configuration: "fulfillmentMethods",
-  },
-  {
     key: "specTemplates",
     label: "product spec templates",
     path: "/product-spec-templates?page=1&size=1",
@@ -293,11 +284,7 @@ function hasPermission(rules: RoleRule[], resource: string, verbs: string[]): bo
 
     const groupMatches = groups.includes("*") || groups.includes(ECOMMERCE_API_GROUP);
     const resourceMatches = resources.some(
-      (candidate) =>
-        candidate === "*" ||
-        candidate === resource ||
-        candidate.startsWith(`${resource}/`) ||
-        candidate.startsWith("*/"),
+      (candidate) => candidate === "*" || candidate === resource,
     );
     const verbMatches = ruleVerbs.includes("*") || verbs.some((verb) => ruleVerbs.includes(verb));
 
@@ -457,7 +444,6 @@ export async function resolveShopDoctor(
     ["paymentMethods", "NO_PAYMENT_METHODS", "No payment methods are configured."],
     ["shippingProfiles", "NO_SHIPPING_PROFILES", "No shipping profiles are configured."],
     ["salesChannels", "NO_SALES_CHANNELS", "No sales channels are configured."],
-    ["fulfillmentMethods", "NO_FULFILLMENT_METHODS", "No fulfillment methods are configured."],
   ];
   for (const [key, code, message] of configurationWarnings) {
     if (configuration[key] === 0) {
