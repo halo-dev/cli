@@ -2931,6 +2931,7 @@ test("shop order cancel --force sends the request", async () => {
     expect.objectContaining({
       method: "POST",
       url: expect.stringContaining("/orders/1001/cancel"),
+      headers: { "Content-Type": "application/json" },
     }),
   );
 });
@@ -2965,8 +2966,11 @@ test("shop order mark-paid --force sends the request", async () => {
     expect.objectContaining({
       method: "POST",
       url: expect.stringContaining("/orders/1001/mark-as-paid"),
+      headers: { "Content-Type": "application/json" },
     }),
   );
+  const requestConfig = request.mock.calls.at(-1)?.[0] as { data?: unknown };
+  expect(requestConfig.data).toBeUndefined();
 });
 
 test("shop order mark-paid forwards the payment method", async () => {

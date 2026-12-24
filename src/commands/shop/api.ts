@@ -174,6 +174,9 @@ export class ShopApi {
         params: options.params,
         paramsSerializer: { indexes: null },
         data: options.data,
+        ...(options.data === undefined && method !== "GET" && method !== "DELETE"
+          ? { headers: { "Content-Type": "application/json" } }
+          : {}),
       });
       const data = response.data;
       return (data === "" || data === null ? undefined : data) as T;

@@ -202,6 +202,45 @@ test("shop order refund mutations require confirmation and send notes or reason"
   );
 });
 
+test("shop order refund mutations send empty JSON requests when optional fields are omitted", async () => {
+  silenceStdout();
+
+  const request = vi.fn().mockResolvedValue({ data: { id: 55, status: "COMPLETED" } });
+  const runtime = createRuntimeMock(request);
+
+  await expect(
+    tryRunShopCommand(
+      ["shop", "order", "complete-refund", "1001", "55", "--force", "--json"],
+      runtime as never,
+    ),
+  ).resolves.toBe(true);
+  expect(request).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      method: "POST",
+      url: `${SHOP_API}/orders/1001/refunds/55/complete`,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  const completeConfig = request.mock.calls.at(-1)?.[0] as { data?: unknown };
+  expect(completeConfig.data).toBeUndefined();
+
+  await expect(
+    tryRunShopCommand(
+      ["shop", "order", "reject-refund", "1001", "55", "--force", "--json"],
+      runtime as never,
+    ),
+  ).resolves.toBe(true);
+  expect(request).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      method: "POST",
+      url: `${SHOP_API}/orders/1001/refunds/55/reject`,
+      headers: { "Content-Type": "application/json" },
+    }),
+  );
+  const rejectConfig = request.mock.calls.at(-1)?.[0] as { data?: unknown };
+  expect(rejectConfig.data).toBeUndefined();
+});
+
 test("shop order report-fulfillment requires confirmation and sends repeated items", async () => {
   silenceStdout();
 
