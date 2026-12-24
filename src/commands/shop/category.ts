@@ -1,6 +1,7 @@
 import { type CAC } from "cac";
 
 import { confirmDangerousAction } from "../../utils/confirmation.js";
+import { CliError } from "../../utils/errors.js";
 import { parseBooleanOption } from "../../utils/options.js";
 import { printJson } from "../../utils/output.js";
 import { RuntimeContext } from "../../utils/runtime.js";
@@ -14,7 +15,11 @@ import {
   requireString,
   type JsonInputOptions,
 } from "./input.js";
-import type { ProductCategory, ProductCategoryRequest } from "./types.js";
+import type {
+  ProductCategory,
+  ProductCategoryPositionRequest,
+  ProductCategoryRequest,
+} from "./types.js";
 
 interface ShopCommandOptions {
   profile?: string;
@@ -34,6 +39,18 @@ interface CategoryMutationOptions extends ShopCommandOptions, JsonInputOptions {
 }
 
 interface CategoryDeleteOptions extends ShopCommandOptions {
+  force?: boolean;
+}
+
+interface CategoryMoveOptions extends ShopCommandOptions {
+  parent?: string;
+  root?: boolean;
+  before?: string;
+}
+
+interface CategoryShippingProfileOptions extends ShopCommandOptions {
+  shippingProfile?: string;
+  default?: boolean;
   force?: boolean;
 }
 
@@ -194,10 +211,113 @@ export function buildCategoryCli(runtime: RuntimeContext): CAC {
       process.stdout.write(`Deleted category ${categoryId}.\n`);
     });
 
+  categoryCli
+    .command("move <id>", "Move or reorder a product category")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--parent <id>", "Target parent category ID")
+    .option("--root", "Move the category to the root level")
+    .option("--before <id>", "Place the category before this sibling; omit to append")
+    .action(async (id: string, options: CategoryMoveOptions) => {
+      if (options.parent !== undefined && options.root === true) {
+        throw new CliError("Use either --parent or --root, not both.");
+      }
+
+      const categoryId = parsePositiveInteger(id, "Category ID");
+      const explicitParentId =
+        options.parent === undefined ? undefined : parsePositiveInteger(options.parent, "--parent");
+      if (explicitParentId === categoryId) {
+        throw new CliError("A category cannot be its own parent.");
+      }
+      const beforeId =
+        options.before === undefined ? undefined : parsePositiveInteger(options.before, "--before");
+      if (beforeId === categoryId) {
+        throw new CliError("A category cannot be positioned before itself.");
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      let parentId: number | null;
+      if (explicitParentId !== undefined) {
+        parentId = explicitParentId;
+      } else if (options.root === true) {
+        parentId = null;
+      } else {
+        const current = await api.getCategory(categoryId);
+        parentId = current.parentId ?? null;
+      }
+
+      const positionRequest: ProductCategoryPositionRequest = { parentId };
+      if (beforeId !== undefined) {
+        positionRequest.beforeId = beforeId;
+      }
+      const tree = await api.updateCategoryPosition(categoryId, positionRequest);
+
+      if (options.json) {
+        printJson(tree);
+        return;
+      }
+
+      process.stdout.write(`Moved category ${categoryId}.\n`);
+    });
+
+  categoryCli
+    .command("set-shipping-profile <id>", "Apply a shipping profile to a category subtree")
+    .option("--profile <name>", "Halo profile name")
+    .option("--json", "Output JSON")
+    .option("--shipping-profile <id>", "Shipping profile ID")
+    .option("--default", "Use the default shipping profile")
+    .option("--force", "Update without confirmation")
+    .action(async (id: string, options: CategoryShippingProfileOptions) => {
+      if (options.shippingProfile !== undefined && options.default === true) {
+        throw new CliError("Use either --shipping-profile or --default, not both.");
+      }
+      if (options.shippingProfile === undefined && options.default !== true) {
+        throw new CliError("Provide --shipping-profile or --default.");
+      }
+
+      const categoryId = parsePositiveInteger(id, "Category ID");
+      const shippingProfileId =
+        options.default === true
+          ? null
+          : parsePositiveInteger(
+              requireString(options.shippingProfile, "--shipping-profile is required."),
+              "--shipping-profile",
+            );
+
+      if (
+        !(await confirmDangerousAction(
+          {
+            commandPath: "halo shop category set-shipping-profile",
+            actionLabel: "Apply shipping profile to",
+            resourceLabel: "category subtree",
+            resourceName: String(categoryId),
+            cancellationVerb: "updating shipping profile for",
+          },
+          options,
+        ))
+      ) {
+        return;
+      }
+
+      const { clients } = await runtime.getClientsForOptions(options);
+      const api = new ShopApi(clients.axios);
+      const result = await api.updateCategoryShippingProfile(categoryId, shippingProfileId);
+
+      if (options.json) {
+        printJson(result);
+        return;
+      }
+
+      process.stdout.write(`Updated shipping profile for ${result.affectedCount} product(s).\n`);
+    });
+
   categoryCli.usage("<command> [flags]");
   categoryCli.example((bin) => `${bin} list --tree`);
   categoryCli.example((bin) => `${bin} create --name "Digital goods" --slug digital-goods`);
   categoryCli.example((bin) => `${bin} update 1 --name "New name"`);
+  categoryCli.example((bin) => `${bin} move 2 --parent 1 --before 3`);
+  categoryCli.example((bin) => `${bin} set-shipping-profile 1 --shipping-profile 2 --force`);
   categoryCli.example((bin) => `${bin} delete 1 --force`);
   categoryCli.help();
 

@@ -11,7 +11,9 @@ import { buildCustomerCli } from "./customer.js";
 import { buildDiscountCli } from "./discount.js";
 import { printShopDoctor, resolveShopDoctor } from "./doctor.js";
 import { buildOrderCli } from "./order.js";
+import { buildProductTagCli } from "./product-tag.js";
 import { buildProductCli } from "./product.js";
+import { buildShippingProfileCli } from "./shipping-profile.js";
 import { buildStatsCli } from "./stats.js";
 import { resolveShopStatus, type ShopStatusOptions } from "./status.js";
 
@@ -22,9 +24,19 @@ const SHOP_GROUPS = [
     build: buildProductCli,
   },
   {
+    name: "product-tag",
+    description: "Product tag management commands",
+    build: buildProductTagCli,
+  },
+  {
     name: "category",
     description: "Product category management commands",
     build: buildCategoryCli,
+  },
+  {
+    name: "shipping-profile",
+    description: "Shipping profile management commands",
+    build: buildShippingProfileCli,
   },
   {
     name: "order",

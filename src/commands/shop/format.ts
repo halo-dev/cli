@@ -12,6 +12,8 @@ import type {
   Page,
   Product,
   ProductCategory,
+  ProductTag,
+  ShippingProfile,
 } from "./types.js";
 
 function normalizeCell(value: string | number | boolean | undefined | null): string {
@@ -137,6 +139,36 @@ export function printProduct(product: Product, json = false): void {
   printDetailObject(product as unknown as Record<string, unknown>);
 }
 
+export function printProductTagList(page: Page<ProductTag>, json = false): void {
+  if (json) {
+    printJson(page);
+    return;
+  }
+
+  printTable(
+    ["ID", "NAME", "SLUG", "PRODUCTS", "PUBLISHED", "UPDATED AT"],
+    page.content.map((tag) => [
+      String(tag.id),
+      tag.name,
+      tag.slug,
+      String(tag.productCount),
+      String(tag.publishedProductCount),
+      formatDate(tag.updatedAt ?? tag.createdAt),
+    ]),
+    [6, 30, 24, 10, 11, 17],
+  );
+  printPageFooter(page, "tag");
+}
+
+export function printProductTag(tag: ProductTag, json = false): void {
+  if (json) {
+    printJson(tag);
+    return;
+  }
+
+  printDetailObject(tag as unknown as Record<string, unknown>);
+}
+
 export function printCategoryList(categories: ProductCategory[], json = false): void {
   if (json) {
     printJson(categories);
@@ -169,6 +201,35 @@ export function printCategory(category: ProductCategory, json = false): void {
   }
 
   printDetailObject(category as unknown as Record<string, unknown>);
+}
+
+export function printShippingProfileList(profiles: ShippingProfile[], json = false): void {
+  if (json) {
+    printJson(profiles);
+    return;
+  }
+
+  printTable(
+    ["ID", "NAME", "DEFAULT", "PRODUCTS", "ZONES", "UPDATED AT"],
+    profiles.map((profile) => [
+      String(profile.id),
+      profile.name,
+      profile.isDefault ? "yes" : "no",
+      profile.productCount === undefined ? "" : String(profile.productCount),
+      String(profile.shippingZones.length),
+      formatDate(profile.updatedAt ?? profile.createdAt),
+    ]),
+    [6, 32, 8, 10, 8, 17],
+  );
+}
+
+export function printShippingProfile(profile: ShippingProfile, json = false): void {
+  if (json) {
+    printJson(profile);
+    return;
+  }
+
+  printDetailObject(profile as unknown as Record<string, unknown>);
 }
 
 export function printOrderList(page: Page<Order>, json = false): void {
